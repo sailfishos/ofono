@@ -1165,6 +1165,14 @@ unit_test_gprs_filter_LDADD = @GLIB_LIBS@ -ldl
 unit_objects += $(unit_test_gprs_filter_OBJECTS)
 unit_tests += unit/test-gprs-filter
 
+unit_test_voicecall_bearer_SOURCES = unit/test-voicecall-bearer.c
+unit_test_voicecall_bearer_CFLAGS = $(AM_CFLAGS) $(COVERAGE_OPT) \
+			-ffunction-sections -fdata-sections
+unit_test_voicecall_bearer_LDFLAGS = -Wl,--gc-sections
+unit_test_voicecall_bearer_LDADD = @GLIB_LIBS@
+unit_objects += $(unit_test_voicecall_bearer_OBJECTS)
+unit_tests += unit/test-voicecall-bearer
+
 unit_test_voicecall_filter_SOURCES = unit/test-voicecall-filter.c \
 				src/voicecall-filter.c src/log.c \
 				src/common.c src/util.c

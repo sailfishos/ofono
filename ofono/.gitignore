@@ -72,6 +72,7 @@ unit/test-watch
 unit/test-sim-info
 unit/test-sim-info-dbus
 unit/test-sms-filter
+unit/test-voicecall-bearer
 unit/test-voicecall-filter
 unit/test-*.log
 unit/test-*.trs

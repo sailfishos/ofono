@@ -662,13 +662,38 @@ static gboolean pri_parse_proxy(struct pri_context *ctx, const char *proxy)
 	return TRUE;
 }
 
-static void pri_ifupdown(const char *interface, ofono_bool_t active)
+static void pri_ifupdown(struct pri_context *ctx, ofono_bool_t active)
 {
+	const char *interface;
 	struct ifreq ifr;
 	int sk;
 
+	if (ctx->context_driver == NULL)
+		return;
+
+	interface = ctx->context_driver->interface;
+
 	if (interface == NULL)
 		return;
+
+	if (!active) {
+		GSList *l;
+
+		/* Check if any other context needs this interface to be up */
+		for (l = ctx->gprs->contexts; l; l = l->next) {
+			struct pri_context *other = l->data;
+
+			if (other != ctx && other->active) {
+				const char *other_if =
+					other->context_driver->interface;
+
+				if (other_if && !strcmp(other_if, interface)) {
+					DBG("leaving %s up", interface);
+					return;
+				}
+			}
+		}
+	}
 
 	sk = socket(PF_INET, SOCK_DGRAM, 0);
 	if (sk < 0)
@@ -812,7 +837,7 @@ static void pri_reset_context_settings(struct pri_context *ctx)
 		ctx->proxy_port = 0;
 	}
 
-	pri_ifupdown(interface, FALSE);
+	pri_ifupdown(ctx, FALSE);
 }
 
 static void pri_update_mms_context_settings(struct pri_context *ctx)
@@ -1153,7 +1178,7 @@ static void pri_activate_callback(const struct ofono_error *error, void *data)
 				dbus_message_new_method_return(ctx->pending));
 
 	if (gc->interface != NULL) {
-		pri_ifupdown(gc->interface, TRUE);
+		pri_ifupdown(ctx, TRUE);
 
 		if (ctx->type == OFONO_GPRS_CONTEXT_TYPE_MMS &&
 				gc->settings->ipv4)
@@ -1247,7 +1272,7 @@ static void pri_read_settings_callback(const struct ofono_error *error,
 	pri_ctx->active = TRUE;
 
 	if (gc->interface != NULL) {
-		pri_ifupdown(gc->interface, TRUE);
+		pri_ifupdown(pri_ctx, TRUE);
 
 		pri_context_signal_settings(pri_ctx, gc->settings->ipv4 != NULL,
 						gc->settings->ipv6 != NULL);
@@ -1820,7 +1845,7 @@ static gboolean context_dbus_unregister(struct pri_context *ctx)
 		if (ctx->type == OFONO_GPRS_CONTEXT_TYPE_MMS)
 			pri_set_ipv4_addr(interface, NULL);
 
-		pri_ifupdown(interface, FALSE);
+		pri_ifupdown(ctx, FALSE);
 	}
 
 	strcpy(path, ctx->path);

@@ -722,50 +722,6 @@ done:
 	close(sk);
 }
 
-static void pri_set_ipv4_addr(const char *interface, const char *address)
-{
-	struct ifreq ifr;
-	struct sockaddr_in addr;
-	int sk;
-
-	if (interface == NULL)
-		return;
-
-	sk = socket(PF_INET, SOCK_DGRAM, 0);
-	if (sk < 0)
-		return;
-
-	memset(&ifr, 0, sizeof(ifr));
-	strncpy(ifr.ifr_name, interface, IFNAMSIZ);
-
-	if (ioctl(sk, SIOCGIFFLAGS, &ifr) < 0)
-		goto done;
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = address ? inet_addr(address) : INADDR_ANY;
-	memcpy(&ifr.ifr_addr, &addr, sizeof(ifr.ifr_addr));
-
-	if (ioctl(sk, SIOCSIFADDR, &ifr) < 0) {
-		ofono_error("Failed to set interface address");
-		goto done;
-	}
-
-	if (address == NULL)
-		goto done;
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = inet_addr("255.255.255.255");
-	memcpy(&ifr.ifr_netmask, &addr, sizeof(ifr.ifr_netmask));
-
-	if (ioctl(sk, SIOCSIFNETMASK, &ifr) < 0)
-		ofono_error("Failed to set interface netmask");
-
-done:
-	close(sk);
-}
-
 static void pri_setproxy(const char *interface, const char *proxy)
 {
 	struct rtentry rt;
@@ -812,14 +768,12 @@ static void pri_setproxy(const char *interface, const char *proxy)
 static void pri_reset_context_settings(struct pri_context *ctx)
 {
 	struct context_settings *settings;
-	const char *interface;
 	gboolean signal_ipv4;
 	gboolean signal_ipv6;
 
 	if (ctx->context_driver == NULL)
 		return;
 
-	interface = ctx->context_driver->interface;
 	settings = ctx->context_driver->settings;
 
 	signal_ipv4 = settings->ipv4 != NULL;
@@ -830,8 +784,6 @@ static void pri_reset_context_settings(struct pri_context *ctx)
 	pri_context_signal_settings(ctx, signal_ipv4, signal_ipv6);
 
 	if (ctx->type == OFONO_GPRS_CONTEXT_TYPE_MMS) {
-		pri_set_ipv4_addr(interface, NULL);
-
 		g_free(ctx->proxy_host);
 		ctx->proxy_host = NULL;
 		ctx->proxy_port = 0;
@@ -851,8 +803,6 @@ static void pri_update_mms_context_settings(struct pri_context *ctx)
 		pri_parse_proxy(ctx, ctx->message_center);
 
 	DBG("proxy %s port %u", ctx->proxy_host, ctx->proxy_port);
-
-	pri_set_ipv4_addr(gc->interface, settings->ipv4->ip);
 
 	if (ctx->proxy_host)
 		pri_setproxy(gc->interface, ctx->proxy_host);
@@ -1839,12 +1789,6 @@ static gboolean context_dbus_unregister(struct pri_context *ctx)
 	char path[256];
 
 	if (ctx->active == TRUE) {
-		const char *interface =
-			ctx->context_driver->interface;
-
-		if (ctx->type == OFONO_GPRS_CONTEXT_TYPE_MMS)
-			pri_set_ipv4_addr(interface, NULL);
-
 		pri_ifupdown(ctx, FALSE);
 	}
 

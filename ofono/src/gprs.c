@@ -766,49 +766,6 @@ done:
 	close(sk);
 }
 
-static void pri_setproxy(const char *interface, const char *proxy)
-{
-	struct rtentry rt;
-	struct sockaddr_in addr;
-	in_addr_t proxy_addr;
-	int sk;
-
-	if (interface == NULL)
-		return;
-
-	proxy_addr = inet_addr(proxy);
-	if (proxy_addr == INADDR_NONE)
-		return;
-
-	sk = socket(PF_INET, SOCK_DGRAM, 0);
-	if (sk < 0)
-		return;
-
-	memset(&rt, 0, sizeof(rt));
-	rt.rt_flags = RTF_UP | RTF_HOST;
-	rt.rt_dev = (char *) interface;
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = proxy_addr;
-	memcpy(&rt.rt_dst, &addr, sizeof(rt.rt_dst));
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = INADDR_ANY;
-	memcpy(&rt.rt_gateway, &addr, sizeof(rt.rt_gateway));
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = INADDR_ANY;
-	memcpy(&rt.rt_genmask, &addr, sizeof(rt.rt_genmask));
-
-	if (ioctl(sk, SIOCADDRT, &rt) < 0)
-		ofono_error("Failed to add proxy host route");
-
-	close(sk);
-}
-
 static void pri_reset_context_settings(struct pri_context *ctx)
 {
 	struct context_settings *settings;
@@ -846,16 +803,11 @@ static void pri_update_mms_context_settings(struct pri_context *ctx)
 	struct context_settings *settings = gc->settings;
 
 	settings->ipv4->proxy = g_strdup(ctx->message_proxy);
-
-	if (!pri_parse_proxy(ctx, ctx->message_proxy))
-		pri_parse_proxy(ctx, ctx->message_center);
+	pri_parse_proxy(ctx, ctx->message_proxy);
 
 	DBG("proxy %s port %u", ctx->proxy_host, ctx->proxy_port);
 
 	pri_set_ipv4_addr(gc->interface, settings->ipv4->ip);
-
-	if (ctx->proxy_host)
-		pri_setproxy(gc->interface, ctx->proxy_host);
 }
 
 static gboolean pri_str_changed(const char *val, const char *newval)

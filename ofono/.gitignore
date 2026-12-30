@@ -57,6 +57,7 @@ unit/test-gprs-filter
 unit/test-hfp-battery
 unit/test-hfp-battery-emulator
 unit/test-hfp-battery-provider
+unit/test-ims
 unit/test-ril_config
 unit/test-ril_ecclist
 unit/test-ril_util
@@ -72,6 +73,7 @@ unit/test-watch
 unit/test-sim-info
 unit/test-sim-info-dbus
 unit/test-sms-filter
+unit/test-sms-queue
 unit/test-voicecall-bearer
 unit/test-voicecall-filter
 unit/test-*.log

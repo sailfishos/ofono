@@ -342,6 +342,7 @@ typedef void (*ofono_sms_datagram_notify_cb_t)(const char *from,
 						unsigned int len,
 						void *data);
 
+void __ofono_sms_ims_changed(struct ofono_modem *modem);
 int __ofono_sms_txq_submit(struct ofono_sms *sms, GSList *list,
 				unsigned int flags, struct ofono_uuid *uuid,
 				ofono_sms_txq_queued_cb_t, void *data);
@@ -693,6 +694,8 @@ void __ofono_slot_manager_cleanup(void);
 #include <ofono/ims.h>
 #include <ofono/watch.h>
 #include <ofono/storage.h>
+
+gboolean __ofono_ims_sms_available(struct ofono_modem *modem);
 
 void __ofono_set_config_dir(const char *dir);
 

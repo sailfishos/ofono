@@ -515,6 +515,16 @@ static void ims_set_registered(struct ofono_ims *ims, ofono_bool_t status)
 						&new_value);
 }
 
+gboolean __ofono_ims_sms_available(struct ofono_modem *modem)
+{
+	struct ofono_ims *ims = __ofono_atom_find(OFONO_ATOM_TYPE_IMS, modem);
+
+	return ims && ims->reg_info && ims->ext_info >= 0 &&
+		(ims->ext_info & SMS_CAPABLE_FLAG) &&
+		ims->registration_technology ==
+				OFONO_IMS_REGISTRATION_TECHNOLOGY_IWLAN;
+}
+
 void ofono_ims_registration_technology_notify(struct ofono_ims *ims,
 				enum ofono_ims_registration_technology technology)
 {
@@ -537,6 +547,7 @@ void ofono_ims_registration_technology_notify(struct ofono_ims *ims,
 	ofono_dbus_signal_property_changed(conn, path, OFONO_IMS_INTERFACE,
 					"RegistrationTechnology",
 					DBUS_TYPE_STRING, &value);
+	__ofono_sms_ims_changed(__ofono_atom_get_modem(ims->atom));
 }
 
 void ofono_ims_status_notify(struct ofono_ims *ims, int reg_info, int ext_info)
@@ -572,6 +583,7 @@ void ofono_ims_status_notify(struct ofono_ims *ims, int reg_info, int ext_info)
 skip:
 	ims->reg_info = reg_info;
 	ims->ext_info = ext_info;
+	__ofono_sms_ims_changed(__ofono_atom_get_modem(ims->atom));
 	ims_registration_check(ims);
 }
 
@@ -787,6 +799,7 @@ static void ofono_ims_finish_register(struct ofono_ims *ims)
 
 	ofono_modem_add_interface(modem, OFONO_IMS_INTERFACE);
 	__ofono_atom_register(ims->atom, ims_atom_unregister);
+	__ofono_sms_ims_changed(modem);
 
 	ims->reg_check_pending = TRUE;
 	ims_imsi_check(ims);

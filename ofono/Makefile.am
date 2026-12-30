@@ -1073,6 +1073,14 @@ unit_test_util_CFLAGS = $(COVERAGE_OPT) $(AM_CFLAGS)
 unit_test_util_LDADD = @GLIB_LIBS@
 unit_objects += $(unit_test_utils_OBJECTS)
 
+unit_test_ims_SOURCES = unit/test-ims.c
+unit_test_ims_CFLAGS = $(AM_CFLAGS) $(COVERAGE_OPT) \
+			-ffunction-sections -fdata-sections
+unit_test_ims_LDFLAGS = -Wl,--gc-sections
+unit_test_ims_LDADD = @GLIB_LIBS@
+unit_objects += $(unit_test_ims_OBJECTS)
+unit_tests += unit/test-ims
+
 unit_test_idmap_SOURCES = unit/test-idmap.c src/idmap.c
 unit_test_idmap_CFLAGS = $(COVERAGE_OPT) $(AM_CFLAGS)
 unit_test_idmap_LDADD = @GLIB_LIBS@
@@ -1150,6 +1158,14 @@ unit_test_ril_transport_CFLAGS = $(COVERAGE_OPT) $(AM_CFLAGS)
 unit_test_ril_transport_LDADD = @GLIB_LIBS@ -ldl
 unit_objects += $(unit_test_ril_transport_OBJECTS)
 unit_tests += unit/test-ril-transport
+
+unit_test_sms_queue_SOURCES = unit/test-sms-queue.c
+unit_test_sms_queue_CFLAGS = $(AM_CFLAGS) $(COVERAGE_OPT) \
+			-ffunction-sections -fdata-sections
+unit_test_sms_queue_LDFLAGS = -Wl,--gc-sections
+unit_test_sms_queue_LDADD = @GLIB_LIBS@
+unit_objects += $(unit_test_sms_queue_OBJECTS)
+unit_tests += unit/test-sms-queue
 
 unit_test_sms_filter_SOURCES = unit/test-sms-filter.c \
 				src/sms-filter.c src/log.c

@@ -724,6 +724,19 @@ done:
 	tx_queue_entry_destroy(entry);
 }
 
+static gboolean sms_can_send(struct ofono_sms *sms)
+{
+	return sms->registered || __ofono_ims_sms_available(
+					__ofono_atom_get_modem(sms->atom));
+}
+
+static void sms_wake_tx_queue(struct ofono_sms *sms)
+{
+	if (!sms->tx_source && !(sms->flags & MESSAGE_MANAGER_FLAG_TXQ_ACTIVE) &&
+			!g_queue_is_empty(sms->txq) && sms_can_send(sms))
+		sms->tx_source = g_timeout_add(0, tx_next, sms);
+}
+
 static void tx_finished(const struct ofono_error *error, int mr, void *data)
 {
 	struct ofono_sms *sms = data;
@@ -736,9 +749,9 @@ static void tx_finished(const struct ofono_error *error, int mr, void *data)
 	sms->flags &= ~MESSAGE_MANAGER_FLAG_TXQ_ACTIVE;
 
 	if (ok == FALSE) {
-		/* Retry again when back in online mode */
+		/* Wait for cellular or IMS registration to return. */
 		/* Note this does not increment retry count */
-		if (sms->registered == FALSE)
+		if (!sms_can_send(sms))
 			return;
 
 		tx_state = MESSAGE_STATE_FAILED;
@@ -791,13 +804,9 @@ next_q:
 	sms_tx_queue_remove_entry(sms, g_queue_peek_head_link(sms->txq),
 					tx_state);
 
-	if (sms->registered == FALSE)
-		return;
-
-	if (g_queue_peek_head(sms->txq)) {
+	sms_wake_tx_queue(sms);
+	if (sms->tx_source)
 		DBG("Scheduling next");
-		sms->tx_source = g_timeout_add(0, tx_next, sms);
-	}
 }
 
 static gboolean tx_next(gpointer user_data)
@@ -811,7 +820,7 @@ static gboolean tx_next(gpointer user_data)
 
 	sms->tx_source = 0;
 
-	if (sms->registered == FALSE)
+	if (!sms_can_send(sms))
 		return FALSE;
 
 	if (g_queue_get_length(sms->txq) > 1
@@ -824,6 +833,14 @@ static gboolean tx_next(gpointer user_data)
 				send_mms, tx_finished, sms);
 
 	return FALSE;
+}
+
+void __ofono_sms_ims_changed(struct ofono_modem *modem)
+{
+	struct ofono_sms *sms = __ofono_atom_find(OFONO_ATOM_TYPE_SMS, modem);
+
+	if (sms)
+		sms_wake_tx_queue(sms);
 }
 
 static void netreg_status_watch(int status, int lac, int ci, int tech,
@@ -844,17 +861,7 @@ static void netreg_status_watch(int status, int lac, int ci, int tech,
 		break;
 	}
 
-	if (sms->registered == FALSE)
-		return;
-
-	if (sms->tx_source > 0)
-		return;
-
-	if (sms->flags & MESSAGE_MANAGER_FLAG_TXQ_ACTIVE)
-		return;
-
-	if (g_queue_get_length(sms->txq))
-		sms->tx_source = g_timeout_add(0, tx_next, sms);
+	sms_wake_tx_queue(sms);
 }
 
 static void netreg_watch(struct ofono_atom *atom,
@@ -2172,9 +2179,7 @@ loop_out:
 		g_free(backup_entry);
 	}
 
-	if (g_queue_get_length(sms->txq) > 0)
-		sms->tx_source = g_timeout_add(0, tx_next, sms);
-
+	sms_wake_tx_queue(sms);
 	g_queue_free(backupq);
 }
 
@@ -2302,7 +2307,7 @@ int __ofono_sms_txq_submit(struct ofono_sms *sms, GSList *list,
 
 	g_queue_push_tail(sms->txq, entry);
 
-	if (sms->registered && g_queue_get_length(sms->txq) == 1)
+	if (g_queue_get_length(sms->txq) == 1 && sms_can_send(sms))
 		sms->tx_source = g_timeout_add(100, tx_next, sms);
 
 	if (uuid)

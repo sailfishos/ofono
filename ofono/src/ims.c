@@ -62,6 +62,7 @@ struct ims_call;
 struct ofono_ims {
 	int reg_info;
 	int ext_info;
+	enum ofono_ims_registration_technology registration_technology;
 	const struct ofono_ims_driver *driver;
 	void *driver_data;
 	struct ofono_atom *atom;
@@ -75,6 +76,8 @@ struct ofono_ims {
 	char *imsi;
 	GKeyFile *settings;
 	guint recheck_timeout_id;
+	gboolean wifi_calling;
+	ofono_ims_wifi_calling_cb_t set_wifi_calling;
 };
 
 /* Calls to the driver are serialized */
@@ -97,6 +100,7 @@ struct ims_call {
 #define CALLBACK(f) ((ims_cb_t)(f))
 
 #define REGISTRATION_PROP "Registration"
+#define WIFI_CALLING_PROP "WifiCalling"
 
 #define SETTINGS_STORE "ims"
 #define SETTINGS_GROUP "Settings"
@@ -105,6 +109,9 @@ struct ims_call {
 static GSList *g_drivers = NULL;
 
 static const char *reg_strategy_name[] = { "disabled", "enabled", "auto" };
+static const char *registration_technology_name[] = {
+	"unknown", "cellular", "iwlan"
+};
 
 static gboolean ims_registration_recheck_cb(gpointer user_data);
 
@@ -342,23 +349,46 @@ static gboolean ims_imsi_check(struct ofono_ims *ims)
 	return FALSE;
 }
 
+static void ims_apply_wifi_calling(struct ofono_ims *ims)
+{
+	if (ims->set_wifi_calling)
+		ims->set_wifi_calling(ims, ims->wifi_calling &&
+				ims->reg_strategy != IMS_REG_DISABLED);
+}
+
+static void ims_set_wifi_calling(struct ofono_ims *ims, gboolean enabled)
+{
+	if (ims->wifi_calling != enabled) {
+		dbus_bool_t value = enabled;
+
+		ims->wifi_calling = enabled;
+		ofono_dbus_signal_property_changed(ofono_dbus_get_connection(),
+				__ofono_atom_get_path(ims->atom),
+				OFONO_IMS_INTERFACE, WIFI_CALLING_PROP,
+				DBUS_TYPE_BOOLEAN, &value);
+	}
+}
+
 static void ims_apply_settings(struct ofono_ims *ims)
 {
-	char* str;
-
-	if (!ims->settings)
-		return;
-
-	str = g_key_file_get_string(ims->settings, SETTINGS_GROUP,
+	if (ims->settings) {
+		enum ims_reg_strategy reg = IMS_REG_DEFAULT;
+		char *str = g_key_file_get_string(ims->settings, SETTINGS_GROUP,
 						REGISTRATION_KEY, NULL);
 
-	if (str) {
-		enum ims_reg_strategy ims_reg = IMS_REG_DEFAULT;
-
-		if (ims_ret_strategy_from_string(str, &ims_reg))
-			ims_set_reg_strategy(ims, ims_reg);
-
+		/* Do not inherit disabled IMS from the previous SIM. */
+		if (ims_ret_strategy_from_string(str, &reg) ||
+						ims->set_wifi_calling)
+			ims_set_reg_strategy(ims, reg);
 		g_free(str);
+	}
+
+	if (ims->set_wifi_calling) {
+		/* No SIM, missing key and invalid values all mean off. */
+		ims_set_wifi_calling(ims, ims->settings &&
+			g_key_file_get_boolean(ims->settings, SETTINGS_GROUP,
+						WIFI_CALLING_PROP, NULL));
+		ims_apply_wifi_calling(ims);
 	}
 }
 
@@ -393,8 +423,17 @@ static DBusMessage *ims_get_properties(DBusConnection *conn,
 
 	value = ims->reg_info ? TRUE : FALSE;
 	ofono_dbus_dict_append(&dict, "Registered", DBUS_TYPE_BOOLEAN, &value);
+	ofono_dbus_dict_append(&dict, "RegistrationTechnology", DBUS_TYPE_STRING,
+			registration_technology_name +
+			ims->registration_technology);
 	ofono_dbus_dict_append(&dict, REGISTRATION_PROP, DBUS_TYPE_STRING,
 					reg_strategy_name + ims->reg_strategy);
+
+	if (ims->set_wifi_calling) {
+		value = ims->wifi_calling;
+		ofono_dbus_dict_append(&dict, WIFI_CALLING_PROP,
+					DBUS_TYPE_BOOLEAN, &value);
+	}
 
 	if (ims->ext_info != -1) {
 		value = ims->ext_info & VOICE_CAPABLE_FLAG ? TRUE : FALSE;
@@ -446,10 +485,33 @@ static DBusMessage *ims_set_property(DBusConnection *conn,
 		dbus_message_iter_get_basic(&var, &str);
 
 		if (ims_ret_strategy_from_string(str, &value)) {
-			ims_set_reg_strategy(ims, value);
+			if (ims->reg_strategy != value) {
+				ims_set_reg_strategy(ims, value);
+				if (ims->wifi_calling)
+					ims_apply_wifi_calling(ims);
+			}
 			ims_registration_check(ims);
 			return dbus_message_new_method_return(msg);
 		}
+	} else if (!g_strcmp0(property, WIFI_CALLING_PROP)) {
+		dbus_bool_t value;
+
+		if (!ims->set_wifi_calling)
+			return __ofono_error_not_implemented(msg);
+		if (!ims->settings)
+			return __ofono_error_not_allowed(msg);
+		if (dbus_message_iter_get_arg_type(&var) != DBUS_TYPE_BOOLEAN)
+			return __ofono_error_invalid_args(msg);
+
+		dbus_message_iter_get_basic(&var, &value);
+		if (ims->wifi_calling != value) {
+			g_key_file_set_boolean(ims->settings, SETTINGS_GROUP,
+						WIFI_CALLING_PROP, value);
+			storage_sync(ims->imsi, SETTINGS_STORE, ims->settings);
+			ims_set_wifi_calling(ims, value);
+			ims_apply_wifi_calling(ims);
+		}
+		return dbus_message_new_method_return(msg);
 	}
 
 	return __ofono_error_invalid_args(msg);
@@ -508,6 +570,41 @@ static void ims_set_registered(struct ofono_ims *ims, ofono_bool_t status)
 						&new_value);
 }
 
+gboolean __ofono_ims_sms_available(struct ofono_modem *modem)
+{
+	struct ofono_ims *ims = __ofono_atom_find(OFONO_ATOM_TYPE_IMS, modem);
+
+	return ims && ims->reg_info && ims->ext_info >= 0 &&
+		(ims->ext_info & SMS_CAPABLE_FLAG) &&
+		ims->registration_technology ==
+				OFONO_IMS_REGISTRATION_TECHNOLOGY_IWLAN;
+}
+
+void ofono_ims_registration_technology_notify(struct ofono_ims *ims,
+				enum ofono_ims_registration_technology technology)
+{
+	const char *path;
+	DBusConnection *conn;
+	const char *value;
+
+	if (!ims || ims->registration_technology == technology ||
+			(unsigned int) technology >=
+				G_N_ELEMENTS(registration_technology_name))
+		return;
+
+	ims->registration_technology = technology;
+	if (!__ofono_atom_get_registered(ims->atom))
+		return;
+
+	path = __ofono_atom_get_path(ims->atom);
+	conn = ofono_dbus_get_connection();
+	value = registration_technology_name[technology];
+	ofono_dbus_signal_property_changed(conn, path, OFONO_IMS_INTERFACE,
+					"RegistrationTechnology",
+					DBUS_TYPE_STRING, &value);
+	__ofono_sms_ims_changed(__ofono_atom_get_modem(ims->atom));
+}
+
 void ofono_ims_status_notify(struct ofono_ims *ims, int reg_info, int ext_info)
 {
 	dbus_bool_t new_reg_info;
@@ -524,6 +621,9 @@ void ofono_ims_status_notify(struct ofono_ims *ims, int reg_info, int ext_info)
 
 	ims->reg_check_pending = TRUE;
 	new_reg_info = reg_info ? TRUE : FALSE;
+	if (!new_reg_info)
+		ofono_ims_registration_technology_notify(ims,
+			OFONO_IMS_REGISTRATION_TECHNOLOGY_UNKNOWN);
 	ims_set_registered(ims, new_reg_info);
 
 	if (ext_info < 0)
@@ -538,6 +638,7 @@ void ofono_ims_status_notify(struct ofono_ims *ims, int reg_info, int ext_info)
 skip:
 	ims->reg_info = reg_info;
 	ims->ext_info = ext_info;
+	__ofono_sms_ims_changed(__ofono_atom_get_modem(ims->atom));
 	ims_registration_check(ims);
 }
 
@@ -753,6 +854,7 @@ static void ofono_ims_finish_register(struct ofono_ims *ims)
 
 	ofono_modem_add_interface(modem, OFONO_IMS_INTERFACE);
 	__ofono_atom_register(ims->atom, ims_atom_unregister);
+	__ofono_sms_ims_changed(modem);
 
 	ims->reg_check_pending = TRUE;
 	ims_imsi_check(ims);
@@ -772,6 +874,12 @@ static void registration_init_cb(const struct ofono_error *error,
 	}
 
 	ofono_ims_finish_register(ims);
+}
+
+void ofono_ims_set_wifi_calling_handler(struct ofono_ims *ims,
+					ofono_ims_wifi_calling_cb_t handler)
+{
+	ims->set_wifi_calling = handler;
 }
 
 void ofono_ims_register(struct ofono_ims *ims)

@@ -31,6 +31,12 @@ extern "C" {
 
 struct ofono_ims;
 
+enum ofono_ims_registration_technology {
+	OFONO_IMS_REGISTRATION_TECHNOLOGY_UNKNOWN,
+	OFONO_IMS_REGISTRATION_TECHNOLOGY_CELLULAR,
+	OFONO_IMS_REGISTRATION_TECHNOLOGY_IWLAN
+};
+
 /* ext_info bits */
 #define OFONO_IMS_VOICE_CAPABLE 0x1
 #define OFONO_IMS_SMS_CAPABLE 0x4
@@ -40,6 +46,9 @@ typedef void (*ofono_ims_register_cb_t)(const struct ofono_error *error,
 typedef void (*ofono_ims_status_cb_t)(const struct ofono_error *error,
 						int reg_info, int ext_info,
 						void *data);
+
+typedef void (*ofono_ims_wifi_calling_cb_t)(struct ofono_ims *ims,
+						ofono_bool_t enabled);
 
 struct ofono_ims_driver {
 	const char *name;
@@ -55,6 +64,8 @@ struct ofono_ims_driver {
 
 void ofono_ims_status_notify(struct ofono_ims *ims, int reg_info,
 							int ext_info);
+void ofono_ims_registration_technology_notify(struct ofono_ims *ims,
+				enum ofono_ims_registration_technology technology);
 
 int ofono_ims_driver_register(const struct ofono_ims_driver *d);
 void ofono_ims_driver_unregister(const struct ofono_ims_driver *d);
@@ -62,6 +73,9 @@ void ofono_ims_driver_unregister(const struct ofono_ims_driver *d);
 struct ofono_ims *ofono_ims_create(struct ofono_modem *modem,
 					const char *driver, void *data);
 
+/* Install before registration on modems supporting Wi-Fi calling. */
+void ofono_ims_set_wifi_calling_handler(struct ofono_ims *ims,
+					ofono_ims_wifi_calling_cb_t handler);
 void ofono_ims_register(struct ofono_ims *ims);
 void ofono_ims_remove(struct ofono_ims *ims);
 

@@ -76,6 +76,8 @@ struct ofono_ims {
 	char *imsi;
 	GKeyFile *settings;
 	guint recheck_timeout_id;
+	gboolean wifi_calling;
+	ofono_ims_wifi_calling_cb_t set_wifi_calling;
 };
 
 /* Calls to the driver are serialized */
@@ -98,6 +100,7 @@ struct ims_call {
 #define CALLBACK(f) ((ims_cb_t)(f))
 
 #define REGISTRATION_PROP "Registration"
+#define WIFI_CALLING_PROP "WifiCalling"
 
 #define SETTINGS_STORE "ims"
 #define SETTINGS_GROUP "Settings"
@@ -346,23 +349,46 @@ static gboolean ims_imsi_check(struct ofono_ims *ims)
 	return FALSE;
 }
 
+static void ims_apply_wifi_calling(struct ofono_ims *ims)
+{
+	if (ims->set_wifi_calling)
+		ims->set_wifi_calling(ims, ims->wifi_calling &&
+				ims->reg_strategy != IMS_REG_DISABLED);
+}
+
+static void ims_set_wifi_calling(struct ofono_ims *ims, gboolean enabled)
+{
+	if (ims->wifi_calling != enabled) {
+		dbus_bool_t value = enabled;
+
+		ims->wifi_calling = enabled;
+		ofono_dbus_signal_property_changed(ofono_dbus_get_connection(),
+				__ofono_atom_get_path(ims->atom),
+				OFONO_IMS_INTERFACE, WIFI_CALLING_PROP,
+				DBUS_TYPE_BOOLEAN, &value);
+	}
+}
+
 static void ims_apply_settings(struct ofono_ims *ims)
 {
-	char* str;
-
-	if (!ims->settings)
-		return;
-
-	str = g_key_file_get_string(ims->settings, SETTINGS_GROUP,
+	if (ims->settings) {
+		enum ims_reg_strategy reg = IMS_REG_DEFAULT;
+		char *str = g_key_file_get_string(ims->settings, SETTINGS_GROUP,
 						REGISTRATION_KEY, NULL);
 
-	if (str) {
-		enum ims_reg_strategy ims_reg = IMS_REG_DEFAULT;
-
-		if (ims_ret_strategy_from_string(str, &ims_reg))
-			ims_set_reg_strategy(ims, ims_reg);
-
+		/* Do not inherit disabled IMS from the previous SIM. */
+		if (ims_ret_strategy_from_string(str, &reg) ||
+						ims->set_wifi_calling)
+			ims_set_reg_strategy(ims, reg);
 		g_free(str);
+	}
+
+	if (ims->set_wifi_calling) {
+		/* No SIM, missing key and invalid values all mean off. */
+		ims_set_wifi_calling(ims, ims->settings &&
+			g_key_file_get_boolean(ims->settings, SETTINGS_GROUP,
+						WIFI_CALLING_PROP, NULL));
+		ims_apply_wifi_calling(ims);
 	}
 }
 
@@ -402,6 +428,12 @@ static DBusMessage *ims_get_properties(DBusConnection *conn,
 			ims->registration_technology);
 	ofono_dbus_dict_append(&dict, REGISTRATION_PROP, DBUS_TYPE_STRING,
 					reg_strategy_name + ims->reg_strategy);
+
+	if (ims->set_wifi_calling) {
+		value = ims->wifi_calling;
+		ofono_dbus_dict_append(&dict, WIFI_CALLING_PROP,
+					DBUS_TYPE_BOOLEAN, &value);
+	}
 
 	if (ims->ext_info != -1) {
 		value = ims->ext_info & VOICE_CAPABLE_FLAG ? TRUE : FALSE;
@@ -453,10 +485,33 @@ static DBusMessage *ims_set_property(DBusConnection *conn,
 		dbus_message_iter_get_basic(&var, &str);
 
 		if (ims_ret_strategy_from_string(str, &value)) {
-			ims_set_reg_strategy(ims, value);
+			if (ims->reg_strategy != value) {
+				ims_set_reg_strategy(ims, value);
+				if (ims->wifi_calling)
+					ims_apply_wifi_calling(ims);
+			}
 			ims_registration_check(ims);
 			return dbus_message_new_method_return(msg);
 		}
+	} else if (!g_strcmp0(property, WIFI_CALLING_PROP)) {
+		dbus_bool_t value;
+
+		if (!ims->set_wifi_calling)
+			return __ofono_error_not_implemented(msg);
+		if (!ims->settings)
+			return __ofono_error_not_allowed(msg);
+		if (dbus_message_iter_get_arg_type(&var) != DBUS_TYPE_BOOLEAN)
+			return __ofono_error_invalid_args(msg);
+
+		dbus_message_iter_get_basic(&var, &value);
+		if (ims->wifi_calling != value) {
+			g_key_file_set_boolean(ims->settings, SETTINGS_GROUP,
+						WIFI_CALLING_PROP, value);
+			storage_sync(ims->imsi, SETTINGS_STORE, ims->settings);
+			ims_set_wifi_calling(ims, value);
+			ims_apply_wifi_calling(ims);
+		}
+		return dbus_message_new_method_return(msg);
 	}
 
 	return __ofono_error_invalid_args(msg);
@@ -819,6 +874,12 @@ static void registration_init_cb(const struct ofono_error *error,
 	}
 
 	ofono_ims_finish_register(ims);
+}
+
+void ofono_ims_set_wifi_calling_handler(struct ofono_ims *ims,
+					ofono_ims_wifi_calling_cb_t handler)
+{
+	ims->set_wifi_calling = handler;
 }
 
 void ofono_ims_register(struct ofono_ims *ims)

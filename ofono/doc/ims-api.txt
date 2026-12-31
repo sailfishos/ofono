@@ -77,3 +77,10 @@ Properties	boolean Registered [readonly]
 			The Register() method, if implemented, will fail
 			with [service].Error.NotAllowed if the value of
 			this property is "disabled".
+
+		boolean WifiCalling [readwrite, optional, Sailfish OS specific]
+
+			Allow IMS over Wi-Fi for this SIM. Defaults to false.
+			Disabling Registration suspends Wi-Fi calling without
+			clearing this preference. RegistrationTechnology
+			indicates the actual bearer.

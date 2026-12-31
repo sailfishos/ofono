@@ -1077,7 +1077,7 @@ unit_test_ims_SOURCES = unit/test-ims.c
 unit_test_ims_CFLAGS = $(AM_CFLAGS) $(COVERAGE_OPT) \
 			-ffunction-sections -fdata-sections
 unit_test_ims_LDFLAGS = -Wl,--gc-sections
-unit_test_ims_LDADD = @GLIB_LIBS@
+unit_test_ims_LDADD = @DBUS_LIBS@ @GLIB_LIBS@
 unit_objects += $(unit_test_ims_OBJECTS)
 unit_tests += unit/test-ims
 

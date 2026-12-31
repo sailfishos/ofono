@@ -47,6 +47,9 @@ typedef void (*ofono_ims_status_cb_t)(const struct ofono_error *error,
 						int reg_info, int ext_info,
 						void *data);
 
+typedef void (*ofono_ims_wifi_calling_cb_t)(struct ofono_ims *ims,
+						ofono_bool_t enabled);
+
 struct ofono_ims_driver {
 	const char *name;
 	int (*probe)(struct ofono_ims *ims, void *data);
@@ -70,6 +73,9 @@ void ofono_ims_driver_unregister(const struct ofono_ims_driver *d);
 struct ofono_ims *ofono_ims_create(struct ofono_modem *modem,
 					const char *driver, void *data);
 
+/* Install before registration on modems supporting Wi-Fi calling. */
+void ofono_ims_set_wifi_calling_handler(struct ofono_ims *ims,
+					ofono_ims_wifi_calling_cb_t handler);
 void ofono_ims_register(struct ofono_ims *ims);
 void ofono_ims_remove(struct ofono_ims *ims);
 

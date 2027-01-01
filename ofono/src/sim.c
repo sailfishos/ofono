@@ -146,6 +146,7 @@ struct ofono_sim {
 	bool sdn_ready : 1;
 	bool initialized : 1;
 	bool wait_initialized : 1;
+	bool pin_cache_pending : 1;
 };
 
 struct cached_pin {
@@ -478,6 +479,28 @@ void ofono_sim_remove_imsi_watch(struct ofono_sim *sim, unsigned int id)
 	__ofono_watchlist_remove_item(sim->imsi_watches, id);
 }
 
+/*
+ * While a cached PIN is being re-submitted, the user has nothing to enter.
+ * Report "none" until the outcome is known.
+ */
+static const char *sim_pin_required_name(struct ofono_sim *sim)
+{
+	return sim_passwd_name(sim->pin_cache_pending ?
+			OFONO_SIM_PASSWORD_NONE : sim->pin_type);
+}
+
+static void sim_pin_required_changed(struct ofono_sim *sim, const char *previous)
+{
+	const char *current = sim_pin_required_name(sim);
+
+	if (g_strcmp0(previous, current))
+		ofono_dbus_signal_property_changed(ofono_dbus_get_connection(),
+						__ofono_atom_get_path(sim->atom),
+						OFONO_SIM_MANAGER_INTERFACE,
+						"PinRequired", DBUS_TYPE_STRING,
+						&current);
+}
+
 static DBusMessage *sim_get_properties(DBusConnection *conn,
 					DBusMessage *msg, void *data)
 {
@@ -569,7 +592,7 @@ static DBusMessage *sim_get_properties(DBusConnection *conn,
 						DBUS_TYPE_STRING,
 						&sim->language_prefs);
 
-	pin_name = sim_passwd_name(sim->pin_type);
+	pin_name = sim_pin_required_name(sim);
 	ofono_dbus_dict_append(&dict, "PinRequired",
 				DBUS_TYPE_STRING,
 				(void *) &pin_name);
@@ -3110,6 +3133,7 @@ void ofono_sim_inserted_notify(struct ofono_sim *sim, ofono_bool_t inserted)
 		sim->pin_retries[OFONO_SIM_PASSWORD_SIM_PIN2] = -1;
 		sim->pin_retries[OFONO_SIM_PASSWORD_SIM_PUK2] = -1;
 
+		sim->pin_cache_pending = false;
 		pin_cache_remove(sim->iccid);
 
 		sim_free_state(sim);
@@ -3389,6 +3413,8 @@ static void sim_pin_query_cb(const struct ofono_error *error,
 	const char *path = __ofono_atom_get_path(sim->atom);
 	struct cached_pin *cpins = pin_cache_lookup(sim->iccid);
 	const char *pin_name = sim_passwd_name(pin_type);
+	const char *old_required = sim_pin_required_name(sim);
+	gboolean use_cached_pin;
 	char **locked_pins;
 	gboolean lock_changed;
 
@@ -3396,8 +3422,13 @@ static void sim_pin_query_cb(const struct ofono_error *error,
 
 	if (error->type != OFONO_ERROR_TYPE_NO_ERROR) {
 		ofono_error("Querying PIN authentication state failed");
+
+		sim->pin_cache_pending = false;
+		sim_pin_required_changed(sim, old_required);
 		return;
 	}
+
+	use_cached_pin = g_strcmp0(pin_name, "pin") == 0 && cpins != NULL;
 
 	if (sim->pin_type != pin_type) {
 		sim->pin_type = pin_type;
@@ -3424,14 +3455,12 @@ static void sim_pin_query_cb(const struct ofono_error *error,
 				g_strfreev(locked_pins);
 			}
 		}
-
-		ofono_dbus_signal_property_changed(conn, path,
-						OFONO_SIM_MANAGER_INTERFACE,
-						"PinRequired", DBUS_TYPE_STRING,
-						&pin_name);
 	}
 
-	if (g_strcmp0(pin_name, "pin") == 0 && cpins != NULL)
+	sim->pin_cache_pending = use_cached_pin;
+	sim_pin_required_changed(sim, old_required);
+
+	if (use_cached_pin)
 		sim->driver->send_passwd(sim, cpins->pin,
 						pin_cache_enter_cb, sim);
 
